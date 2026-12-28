@@ -2,13 +2,21 @@ import { FRAME_BYTES, decodeFrame } from "./protocol.js";
 
 export const SYMBOL_DURATION_SECONDS = 0.01;
 
-const TONES = [1200, 2000, 2800, 3600, 4400, 5200, 6000, 6800];
-const PREAMBLE = Uint8Array.from({ length: 24 }, (_, index) => index % 2 === 0 ? 0 : TONES.length - 1);
-const SYNC = Uint8Array.from([0, 1, 3, 7, 6, 4, 2, 5, 7, 2, 4, 1, 5, 0, 6, 3]);
+const PULSE_FREQUENCY = 4000;
+const PULSE_DURATION_SECONDS = 0.0009;
+const PULSE_MEASURE_SECONDS = 0.0005;
+const SLOT_COUNT = 8;
+const PREAMBLE = Uint8Array.from({ length: 16 }, (_, index) => index % 2 === 0 ? 0 : SLOT_COUNT - 1);
+const SYNC = Uint8Array.from([0, 1, 3, 7, 6, 4, 2, 5, 7, 2, 4, 1]);
+const RESYNC_MARKER = Uint8Array.from([0, 3, 5, 2]);
+const RESYNC_INTERVAL = 16;
 const DATA_SYMBOL_COUNT = Math.ceil(FRAME_BYTES * 8 / 3);
+const RESYNC_MARKER_COUNT = Math.floor((DATA_SYMBOL_COUNT - 1) / RESYNC_INTERVAL);
+const PACKET_SYMBOL_COUNT =
+  PREAMBLE.length + SYNC.length + DATA_SYMBOL_COUNT + RESYNC_MARKER_COUNT * RESYNC_MARKER.length;
 const PREAMBLE_SYMBOL_COUNT = PREAMBLE.length + SYNC.length;
 const PREAMBLE_SEARCH_SYMBOLS = PREAMBLE_SYMBOL_COUNT * 2;
-const MIN_TONE_POWER = 0.00001;
+const MIN_PULSE_POWER = 0.00001;
 
 function frameSymbols(frame) {
   const symbols = new Uint8Array(DATA_SYMBOL_COUNT);
@@ -21,7 +29,7 @@ function frameSymbols(frame) {
         value |= (frame[bitIndex >> 3] >> (7 - (bitIndex & 7))) & 1;
       }
     }
-    symbols[symbol] = value ^ (value >> 1);
+    symbols[symbol] = value;
   }
   return symbols;
 }
@@ -43,115 +51,136 @@ export function encodeAudioFrame(frame, sampleRate, amplitude = 0.72) {
     throw new RangeError("Audio amplitude must be greater than zero and at most one.");
   }
 
-  const symbols = new Uint8Array(PREAMBLE_SYMBOL_COUNT + DATA_SYMBOL_COUNT);
+  const symbols = new Uint8Array(PACKET_SYMBOL_COUNT);
+  const dataSymbols = frameSymbols(frame);
   symbols.set(PREAMBLE);
   symbols.set(SYNC, PREAMBLE.length);
-  symbols.set(frameSymbols(frame), PREAMBLE_SYMBOL_COUNT);
+  let writeIndex = PREAMBLE_SYMBOL_COUNT;
+  for (let index = 0; index < dataSymbols.length; index += 1) {
+    symbols[writeIndex] = dataSymbols[index];
+    writeIndex += 1;
+    if ((index + 1) % RESYNC_INTERVAL === 0 && index + 1 < dataSymbols.length) {
+      symbols.set(RESYNC_MARKER, writeIndex);
+      writeIndex += RESYNC_MARKER.length;
+    }
+  }
 
   const symbolPeriod = sampleRate * SYMBOL_DURATION_SECONDS;
+  const slotPeriod = symbolPeriod / SLOT_COUNT;
+  const pulseSamples = Math.max(1, Math.round(sampleRate * PULSE_DURATION_SECONDS));
   const leadSamples = Math.round(sampleRate * 0.08);
   const tailSamples = Math.round(sampleRate * 0.08);
   const signal = new Float32Array(
     leadSamples + Math.round(symbols.length * symbolPeriod) + tailSamples,
   );
-  const rampSamples = Math.max(2, Math.floor(symbolPeriod * 0.08));
-  let phase = 0;
+  const rampSamples = Math.max(1, Math.floor(pulseSamples * 0.1));
 
   for (let index = 0; index < symbols.length; index += 1) {
-    const start = leadSamples + Math.round(index * symbolPeriod);
-    const end = leadSamples + Math.round((index + 1) * symbolPeriod);
-    const frequency = TONES[symbols[index]];
-    const phaseStep = 2 * Math.PI * frequency / sampleRate;
-    for (let sample = start; sample < end; sample += 1) {
-      const position = sample - start;
-      const edgeDistance = Math.min(position, end - sample - 1);
+    const symbolStart = leadSamples + Math.round(index * symbolPeriod);
+    const slotStart = symbolStart + Math.round(symbols[index] * slotPeriod);
+    const pulseStart = slotStart + Math.round((slotPeriod - pulseSamples) / 2);
+    let phase = 0;
+    for (let sample = pulseStart; sample < pulseStart + pulseSamples; sample += 1) {
+      const position = sample - pulseStart;
+      const edgeDistance = Math.min(position, pulseSamples - position - 1);
       const envelope = Math.min(1, edgeDistance / rampSamples);
       signal[sample] = amplitude * envelope * Math.sin(phase);
-      phase += phaseStep;
+      phase += 2 * Math.PI * PULSE_FREQUENCY / sampleRate;
       if (phase >= 2 * Math.PI) phase -= 2 * Math.PI;
     }
   }
   return signal;
 }
 
-function tonePower(samples, start, length, sampleRate, frequency) {
-  const coefficient = 2 * Math.cos(2 * Math.PI * frequency / sampleRate);
-  let previous = 0;
-  let previousPrevious = 0;
-  for (let index = start; index < start + length; index += 1) {
-    const current = samples[index] + coefficient * previous - previousPrevious;
-    previousPrevious = previous;
-    previous = current;
+function slotPowers(samples, symbolStart, sampleRate, symbolPeriod) {
+  const slotPeriod = symbolPeriod / SLOT_COUNT;
+  const measurementSamples = Math.max(8, Math.round(sampleRate * PULSE_MEASURE_SECONDS));
+  const powers = new Float64Array(SLOT_COUNT);
+  for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
+    const start = Math.round(
+      symbolStart + slot * slotPeriod + (slotPeriod - measurementSamples) / 2,
+    );
+    let energy = 0;
+    for (let sample = start; sample < start + measurementSamples; sample += 1) {
+      energy += samples[sample] * samples[sample];
+    }
+    powers[slot] = energy / measurementSamples;
   }
-  return previous * previous + previousPrevious * previousPrevious -
-    coefficient * previous * previousPrevious;
+  return powers;
 }
 
-function symbolWindow(samples, start, symbolPeriod) {
-  const symbolStart = Math.round(start);
-  const margin = Math.floor(symbolPeriod * 0.08);
-  const length = Math.max(16, Math.floor(symbolPeriod) - margin * 2);
-  return { start: symbolStart + margin, length };
+function scorePattern(samples, start, pattern, sampleRate, symbolPeriod, requiredMatches, ratioThreshold) {
+  let matches = 0;
+  let energy = 0;
+  let confidence = 0;
+  for (let index = 0; index < pattern.length; index += 1) {
+    const powers = slotPowers(
+      samples,
+      start + Math.round(index * symbolPeriod),
+      sampleRate,
+      symbolPeriod,
+    );
+    const expected = pattern[index];
+    let strongestAlternative = 0;
+    for (let slot = 0; slot < SLOT_COUNT; slot += 1) {
+      if (slot !== expected && powers[slot] > strongestAlternative) {
+        strongestAlternative = powers[slot];
+      }
+    }
+    const expectedPower = powers[expected];
+    if (expectedPower > MIN_PULSE_POWER && expectedPower > strongestAlternative * ratioThreshold) {
+      matches += 1;
+      energy += expectedPower;
+      confidence += Math.min(expectedPower / Math.max(strongestAlternative, MIN_PULSE_POWER), 4);
+    }
+    if (matches + pattern.length - index - 1 < requiredMatches) return null;
+  }
+  return { matches, energy, confidence };
 }
 
 function scorePreamble(samples, start, sampleRate, symbolPeriod) {
-  let matches = 0;
-  let confidence = 0;
-  const { length } = symbolWindow(samples, start, symbolPeriod);
-  for (let index = 0; index < PREAMBLE.length; index += 1) {
-    const symbolStart = start + Math.round(index * symbolPeriod);
-    const { start: windowStart } = symbolWindow(samples, symbolStart, symbolPeriod);
-    const expected = PREAMBLE[index];
-    const alternative = expected === 0 ? TONES.length - 1 : 0;
-    const expectedPower = tonePower(samples, windowStart, length, sampleRate, TONES[expected]);
-    const alternativePower = tonePower(samples, windowStart, length, sampleRate, TONES[alternative]);
-    if (expectedPower > MIN_TONE_POWER && expectedPower > alternativePower * 1.35) {
-      matches += 1;
-      confidence += Math.min(expectedPower / Math.max(alternativePower, MIN_TONE_POWER), 4);
-    }
-    if (matches + PREAMBLE.length - index - 1 < PREAMBLE.length - 3) return null;
-  }
-  if (matches < PREAMBLE.length - 3) return null;
-
-  let syncMatches = 0;
-  for (let index = 0; index < SYNC.length; index += 1) {
-    const symbolStart = start + Math.round((PREAMBLE.length + index) * symbolPeriod);
-    const { start: windowStart } = symbolWindow(samples, symbolStart, symbolPeriod);
-    let bestTone = -1;
-    let bestPower = 0;
-    let secondPower = 0;
-    for (let tone = 0; tone < TONES.length; tone += 1) {
-      const power = tonePower(samples, windowStart, length, sampleRate, TONES[tone]);
-      if (power > bestPower) {
-        secondPower = bestPower;
-        bestPower = power;
-        bestTone = tone;
-      } else if (power > secondPower) {
-        secondPower = power;
-      }
-    }
-    if (bestTone === SYNC[index] && bestPower > MIN_TONE_POWER && bestPower > secondPower * 1.12) {
-      syncMatches += 1;
-      confidence += Math.min(bestPower / Math.max(secondPower, MIN_TONE_POWER), 4);
-    }
-    if (syncMatches + SYNC.length - index - 1 < SYNC.length - 2) return null;
-  }
-  if (syncMatches < SYNC.length - 2) return null;
-  return (matches + syncMatches) * 1000 + confidence;
+  const preamble = scorePattern(
+    samples, start, PREAMBLE, sampleRate, symbolPeriod, PREAMBLE.length - 3, 1.25,
+  );
+  if (!preamble) return null;
+  const syncStart = start + Math.round(PREAMBLE.length * symbolPeriod);
+  const sync = scorePattern(
+    samples, syncStart, SYNC, sampleRate, symbolPeriod, SYNC.length - 2, 1.12,
+  );
+  if (!sync) return null;
+  return (preamble.matches + sync.matches) * 1000 +
+    (preamble.energy + sync.energy) * 100 + preamble.confidence + sync.confidence;
 }
 
-function strongestTone(samples, start, sampleRate, symbolPeriod) {
-  const { start: windowStart, length } = symbolWindow(samples, start, symbolPeriod);
-  let bestTone = 0;
-  let bestPower = -Infinity;
-  for (let tone = 0; tone < TONES.length; tone += 1) {
-    const power = tonePower(samples, windowStart, length, sampleRate, TONES[tone]);
-    if (power > bestPower) {
-      bestPower = power;
-      bestTone = tone;
+function strongestSlot(samples, start, sampleRate, symbolPeriod) {
+  const powers = slotPowers(samples, start, sampleRate, symbolPeriod);
+  let bestSlot = 0;
+  for (let slot = 1; slot < powers.length; slot += 1) {
+    if (powers[slot] > powers[bestSlot]) bestSlot = slot;
+  }
+  return bestSlot;
+}
+
+function findSyncStart(samples, expectedStart, sampleRate, symbolPeriod) {
+  const slotPeriod = symbolPeriod / SLOT_COUNT;
+  const step = Math.max(1, Math.floor(slotPeriod / 4));
+  const firstStart = Math.round(expectedStart - slotPeriod);
+  const lastStart = expectedStart + slotPeriod;
+  let bestStart = Math.round(expectedStart);
+  let bestScore = null;
+  for (let start = firstStart; start <= lastStart; start += step) {
+    const score = scorePattern(
+      samples, start, RESYNC_MARKER, sampleRate, symbolPeriod, RESYNC_MARKER.length - 1, 1.12,
+    );
+    if (score && (!bestScore || score.matches > bestScore.matches ||
+        (score.matches === bestScore.matches &&
+          (score.energy > bestScore.energy ||
+            (score.energy === bestScore.energy && score.confidence > bestScore.confidence))))) {
+      bestStart = start;
+      bestScore = score;
     }
   }
-  return bestTone;
+  return bestScore ? bestStart : expectedStart;
 }
 
 export class AudioFrameScanner {
@@ -171,10 +200,10 @@ export class AudioFrameScanner {
     this.bestCandidate = null;
     this.candidateSearchEnd = null;
     const bufferedSeconds =
-      (DATA_SYMBOL_COUNT + PREAMBLE_SYMBOL_COUNT + PREAMBLE_SEARCH_SYMBOLS) *
+      (PACKET_SYMBOL_COUNT + PREAMBLE_SEARCH_SYMBOLS) *
       SYMBOL_DURATION_SECONDS + 1;
     this.maxSamples = Math.ceil(sampleRate * bufferedSeconds);
-    this.searchStep = Math.max(1, Math.floor(this.symbolPeriod / 8));
+    this.searchStep = Math.max(1, Math.floor(this.symbolPeriod / SLOT_COUNT / 4));
   }
 
   push(chunk) {
@@ -215,9 +244,7 @@ export class AudioFrameScanner {
   }
 
   scan() {
-    const packetSamples = Math.round(
-      (PREAMBLE_SYMBOL_COUNT + DATA_SYMBOL_COUNT) * this.symbolPeriod,
-    );
+    const packetSamples = Math.round(PACKET_SYMBOL_COUNT * this.symbolPeriod);
     const headerSamples = Math.round(PREAMBLE_SYMBOL_COUNT * this.symbolPeriod);
     const step = this.searchStep;
 
@@ -266,16 +293,29 @@ export class AudioFrameScanner {
 
   decodePendingFrame() {
     const frame = new Uint8Array(FRAME_BYTES);
-    const dataStart = this.pendingStart + Math.round(PREAMBLE_SYMBOL_COUNT * this.symbolPeriod);
-    for (let symbol = 0; symbol < DATA_SYMBOL_COUNT; symbol += 1) {
-      const symbolStart = dataStart + Math.round(symbol * this.symbolPeriod);
-      const value = grayToBinary(strongestTone(this.samples, symbolStart, this.sampleRate, this.symbolPeriod));
-      for (let bit = 0; bit < 3; bit += 1) {
-        const bitIndex = symbol * 3 + bit;
-        if (bitIndex >= FRAME_BYTES * 8) continue;
-        if ((value >> (2 - bit)) & 1) {
-          frame[bitIndex >> 3] |= 1 << (7 - (bitIndex & 7));
+    let dataStart = this.pendingStart + Math.round(PREAMBLE_SYMBOL_COUNT * this.symbolPeriod);
+    let dataSymbol = 0;
+    while (dataSymbol < DATA_SYMBOL_COUNT) {
+      const blockSymbols = Math.min(RESYNC_INTERVAL, DATA_SYMBOL_COUNT - dataSymbol);
+      for (let blockIndex = 0; blockIndex < blockSymbols; blockIndex += 1) {
+        const symbolStart = dataStart + Math.round(blockIndex * this.symbolPeriod);
+        const value = strongestSlot(this.samples, symbolStart, this.sampleRate, this.symbolPeriod);
+        const symbol = dataSymbol + blockIndex;
+        for (let bit = 0; bit < 3; bit += 1) {
+          const bitIndex = symbol * 3 + bit;
+          if (bitIndex >= FRAME_BYTES * 8) continue;
+          if ((value >> (2 - bit)) & 1) {
+            frame[bitIndex >> 3] |= 1 << (7 - (bitIndex & 7));
+          }
         }
+      }
+      dataSymbol += blockSymbols;
+      dataStart += Math.round(blockSymbols * this.symbolPeriod);
+      if (dataSymbol < DATA_SYMBOL_COUNT) {
+        const markerStart = findSyncStart(
+          this.samples, dataStart, this.sampleRate, this.symbolPeriod,
+        );
+        dataStart = markerStart + Math.round(RESYNC_MARKER.length * this.symbolPeriod);
       }
     }
     return decodeFrame(frame);

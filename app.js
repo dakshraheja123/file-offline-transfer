@@ -1,4 +1,4 @@
-import { AudioFrameScanner, encodeAudioFrame } from "./audio-link.js?v=10ms-best-preamble";
+import { AudioFrameScanner, encodeAudioFrame } from "./audio-link.js?v=ppm-block-sync-v2";
 import {
   CHUNK_BYTES,
   MAX_TRANSFER_BYTES,
