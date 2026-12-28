@@ -158,11 +158,12 @@ function drawSignal(frame) {
 function updateSendProgress(completed, total, startTime, totalBytes) {
   const sentBytes = Math.min(completed * CHUNK_BYTES, totalBytes);
   const percent = total ? Math.floor((completed / total) * 100) : 0;
+  const percentLabel = completed > 0 && percent === 0 ? "<1%" : `${percent}%`;
   const elapsed = Math.max((performance.now() - startTime) / 1000, 0.1);
   const speed = sentBytes / elapsed;
   const remaining = Math.max(totalBytes - sentBytes, 0);
   elements.sendProgressText.textContent = completed >= total ? "Signal sent" : `Sending packet ${Math.min(completed + 1, total)} of ${total}`;
-  elements.sendPercent.textContent = `${percent}%`;
+  elements.sendPercent.textContent = percentLabel;
   elements.sendProgressBar.style.width = `${percent}%`;
   elements.sendStats.textContent = `${formatBytes(sentBytes)} / ${formatBytes(totalBytes)}${speed > 0 ? ` · ${formatBytes(speed)}/s` : ""}`;
   elements.sendEta.textContent = completed >= total ? "Awaiting camera confirmation" : formatDuration(speed > 0 ? remaining / speed : NaN);
@@ -285,8 +286,8 @@ function decodeOpticalFrame() {
   context.drawImage(video, left, top, scanSide, scanSide, 0, 0, canvas.width, canvas.height);
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
   const pixelScale = canvas.width / scanSide;
-  const scales = [1, 0.99, 1.01, 0.98, 1.02];
-  const offsets = [0, -0.01, 0.01, -0.02, 0.02];
+  const scales = [1, 0.95, 1.05, 0.9, 1.1, 0.85, 1.15, 0.8, 1.2, 0.75];
+  const offsets = [0, -0.04, 0.04, -0.08, 0.08];
   const luminances = new Float32Array(GRID_SIZE * GRID_SIZE);
   const bits = new Uint8Array(luminances.length);
 
@@ -504,7 +505,7 @@ function readCameraFrames() {
       if (packet) void handlePacket(packet);
       else if (!receiveSession && now - cameraStartedAt > 4000) {
         elements.receiveProgressText.textContent = "No packet decoded yet";
-        elements.receiveEta.textContent = "Fill the guide with the sharp, glare-free grid";
+        elements.receiveEta.textContent = "Adjust frame size to fit the sharp, glare-free grid";
       }
     } catch (error) {
       showStatus(error instanceof Error ? error.message : "Could not read the camera frame.", true);

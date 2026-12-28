@@ -18,7 +18,7 @@ Lumen supports multiple files (up to 1 GB per transfer, subject to available bro
 
 The optical channel is intentionally low bandwidth. Both displays need to be bright and steady, the sender grid must fill the receiver's guide, and large transfers may take several minutes. Camera access depends on browser permissions and secure-context support.
 
-If the receiver camera is live but remains at 0%, fit the guide closely around the sender grid, point the camera straight at the screen, tap the grid to focus, and reduce reflections. The receiver searches nearby frame sizes and positions, but a blurry or strongly skewed image can still prevent packet decoding.
+If the receiver camera is live but remains at 0%, adjust **Frame size** until the guide closely fits the sender grid, point the camera straight at the screen, tap the grid to focus, and reduce reflections. The receiver searches a wider range of frame sizes and positions, but a blurry or strongly skewed image can still prevent packet decoding. On the sender, watch the packet count as well as the percentage; transfers under 1% now show `<1%` once packet transmission advances.
 
 ## Tests
 
