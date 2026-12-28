@@ -1,12 +1,13 @@
 import { FRAME_BYTES, decodeFrame } from "./protocol.js";
 
-export const SYMBOL_DURATION_SECONDS = 0.002;
+export const SYMBOL_DURATION_SECONDS = 0.01;
 
 const TONES = [1200, 2000, 2800, 3600, 4400, 5200, 6000, 6800];
 const PREAMBLE = Uint8Array.from({ length: 24 }, (_, index) => index % 2 === 0 ? 0 : TONES.length - 1);
 const SYNC = Uint8Array.from([0, 1, 3, 7, 6, 4, 2, 5, 7, 2, 4, 1, 5, 0, 6, 3]);
 const DATA_SYMBOL_COUNT = Math.ceil(FRAME_BYTES * 8 / 3);
 const PREAMBLE_SYMBOL_COUNT = PREAMBLE.length + SYNC.length;
+const PREAMBLE_SEARCH_SYMBOLS = PREAMBLE_SYMBOL_COUNT * 2;
 const MIN_TONE_POWER = 0.00001;
 
 function frameSymbols(frame) {
@@ -93,8 +94,9 @@ function symbolWindow(samples, start, symbolPeriod) {
   return { start: symbolStart + margin, length };
 }
 
-function comparePreamble(samples, start, sampleRate, symbolPeriod) {
+function scorePreamble(samples, start, sampleRate, symbolPeriod) {
   let matches = 0;
+  let confidence = 0;
   const { length } = symbolWindow(samples, start, symbolPeriod);
   for (let index = 0; index < PREAMBLE.length; index += 1) {
     const symbolStart = start + Math.round(index * symbolPeriod);
@@ -105,11 +107,11 @@ function comparePreamble(samples, start, sampleRate, symbolPeriod) {
     const alternativePower = tonePower(samples, windowStart, length, sampleRate, TONES[alternative]);
     if (expectedPower > MIN_TONE_POWER && expectedPower > alternativePower * 1.35) {
       matches += 1;
-    } else if (index >= 5) {
-      return false;
+      confidence += Math.min(expectedPower / Math.max(alternativePower, MIN_TONE_POWER), 4);
     }
+    if (matches + PREAMBLE.length - index - 1 < PREAMBLE.length - 3) return null;
   }
-  if (matches < PREAMBLE.length - 3) return false;
+  if (matches < PREAMBLE.length - 3) return null;
 
   let syncMatches = 0;
   for (let index = 0; index < SYNC.length; index += 1) {
@@ -130,9 +132,12 @@ function comparePreamble(samples, start, sampleRate, symbolPeriod) {
     }
     if (bestTone === SYNC[index] && bestPower > MIN_TONE_POWER && bestPower > secondPower * 1.12) {
       syncMatches += 1;
+      confidence += Math.min(bestPower / Math.max(secondPower, MIN_TONE_POWER), 4);
     }
+    if (syncMatches + SYNC.length - index - 1 < SYNC.length - 2) return null;
   }
-  return syncMatches >= SYNC.length - 2;
+  if (syncMatches < SYNC.length - 2) return null;
+  return (matches + syncMatches) * 1000 + confidence;
 }
 
 function strongestTone(samples, start, sampleRate, symbolPeriod) {
@@ -163,7 +168,12 @@ export class AudioFrameScanner {
     this.samples = new Float32Array(0);
     this.searchOffset = 0;
     this.pendingStart = null;
-    this.maxSamples = Math.ceil(sampleRate * 8);
+    this.bestCandidate = null;
+    this.candidateSearchEnd = null;
+    const bufferedSeconds =
+      (DATA_SYMBOL_COUNT + PREAMBLE_SYMBOL_COUNT + PREAMBLE_SEARCH_SYMBOLS) *
+      SYMBOL_DURATION_SECONDS + 1;
+    this.maxSamples = Math.ceil(sampleRate * bufferedSeconds);
     this.searchStep = Math.max(1, Math.floor(this.symbolPeriod / 8));
   }
 
@@ -184,6 +194,20 @@ export class AudioFrameScanner {
         this.pendingStart -= drop;
         if (this.pendingStart < 0) this.pendingStart = null;
       }
+      if (this.bestCandidate !== null) {
+        this.bestCandidate.start -= drop;
+        if (this.bestCandidate.start < 0) {
+          this.bestCandidate = null;
+          this.candidateSearchEnd = null;
+        }
+      }
+      if (this.candidateSearchEnd !== null) {
+        this.candidateSearchEnd -= drop;
+        if (this.candidateSearchEnd < 0) {
+          this.bestCandidate = null;
+          this.candidateSearchEnd = null;
+        }
+      }
     } else {
       this.samples = appended;
     }
@@ -194,33 +218,48 @@ export class AudioFrameScanner {
     const packetSamples = Math.round(
       (PREAMBLE_SYMBOL_COUNT + DATA_SYMBOL_COUNT) * this.symbolPeriod,
     );
+    const headerSamples = Math.round(PREAMBLE_SYMBOL_COUNT * this.symbolPeriod);
     const step = this.searchStep;
 
     while (true) {
       if (this.pendingStart !== null) {
         if (this.samples.length < this.pendingStart + packetSamples) return;
+        const decodedStart = this.pendingStart;
         const packet = this.decodePendingFrame();
-        const nextOffset = this.pendingStart + packetSamples;
         this.pendingStart = null;
-        this.searchOffset = nextOffset;
+        this.bestCandidate = null;
+        this.candidateSearchEnd = null;
+        this.searchOffset = decodedStart + (packet ? packetSamples : step);
         if (packet) this.onFrame(packet);
         continue;
       }
 
-      const lastStart = this.samples.length - Math.round(PREAMBLE_SYMBOL_COUNT * this.symbolPeriod);
-      if (this.searchOffset > lastStart) return;
-      let found = -1;
-      for (let start = this.searchOffset; start <= lastStart; start += step) {
-        if (comparePreamble(this.samples, start, this.sampleRate, this.symbolPeriod)) {
-          found = start;
-          break;
+      const lastHeaderStart = this.samples.length - headerSamples;
+      if (this.searchOffset > lastHeaderStart) return;
+      while (
+        this.searchOffset <= lastHeaderStart &&
+        (this.candidateSearchEnd === null || this.searchOffset <= this.candidateSearchEnd)
+      ) {
+        const start = this.searchOffset;
+        const score = scorePreamble(this.samples, start, this.sampleRate, this.symbolPeriod);
+        if (score !== null) {
+          if (this.candidateSearchEnd === null) {
+            this.candidateSearchEnd = start + PREAMBLE_SEARCH_SYMBOLS * this.symbolPeriod;
+          }
+          if (this.bestCandidate === null || score > this.bestCandidate.score) {
+            this.bestCandidate = { start, score };
+          }
         }
+        this.searchOffset += step;
       }
-      if (found >= 0) {
-        this.pendingStart = found;
+
+      if (this.candidateSearchEnd !== null) {
+        if (lastHeaderStart < this.candidateSearchEnd) return;
+        this.pendingStart = this.bestCandidate.start;
+        this.bestCandidate = null;
+        this.candidateSearchEnd = null;
         continue;
       }
-      this.searchOffset = Math.max(this.searchOffset, lastStart - step + 1);
       return;
     }
   }
