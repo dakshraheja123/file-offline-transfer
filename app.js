@@ -10,6 +10,12 @@ import {
   formatDuration,
 } from "./protocol.js";
 
+const PILOT_GROUP_SIZE = 16;
+const PILOT_PAIR_SIZE = 2;
+const PILOT_GROUP_WIDTH = PILOT_GROUP_SIZE + PILOT_PAIR_SIZE;
+const DATA_ROW_OFFSET = 4;
+const OPTICAL_GRID_SIZE = GRID_SIZE + 8;
+
 const $ = (selector) => document.querySelector(selector);
 const elements = {
   sendMode: $("#sendMode"),
@@ -143,16 +149,29 @@ function drawSignal(frame) {
   const canvas = elements.signalCanvas;
   const context = canvas.getContext("2d", { alpha: false });
   const bits = bytesToBits(frame);
-  const cell = canvas.width / GRID_SIZE;
+  const cell = canvas.width / OPTICAL_GRID_SIZE;
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.fillStyle = "#101410";
-  for (let index = 0; index < bits.length; index += 1) {
-    if (bits[index]) continue;
-    const x = (index % GRID_SIZE) * cell;
-    const y = Math.floor(index / GRID_SIZE) * cell;
-    context.fillRect(x, y, cell, cell);
+  for (let row = 0; row < OPTICAL_GRID_SIZE; row += 1) {
+    for (let column = 0; column < OPTICAL_GRID_SIZE; column += 1) {
+      const isBorder = row < DATA_ROW_OFFSET || row >= DATA_ROW_OFFSET + GRID_SIZE;
+      const isBlack = isBorder
+        ? (row + column) % 2 === 0
+        : drawDataCell(bits, row - DATA_ROW_OFFSET, column);
+      if (isBlack) context.fillRect(column * cell, row * cell, cell, cell);
+    }
   }
+}
+
+function drawDataCell(bits, row, column) {
+  const group = Math.floor(column / PILOT_GROUP_WIDTH);
+  const position = column % PILOT_GROUP_WIDTH;
+  // Each 16-bit group starts with local black and white brightness references.
+  if (position < PILOT_PAIR_SIZE) return position === 0;
+  const dataColumn = group * PILOT_GROUP_SIZE + position - PILOT_PAIR_SIZE;
+  if (dataColumn >= GRID_SIZE) return false;
+  return bits[row * GRID_SIZE + dataColumn] === 0;
 }
 
 function updateSendProgress(completed, total, startTime, totalBytes) {
@@ -286,14 +305,14 @@ function decodeOpticalFrame() {
   context.drawImage(video, left, top, scanSide, scanSide, 0, 0, canvas.width, canvas.height);
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
   const pixelScale = canvas.width / scanSide;
-  const scales = [1, 0.95, 1.05, 0.9, 1.1, 0.85, 1.15, 0.8, 1.2, 0.75];
+  const scales = [1, 0.95, 1.05, 0.9, 1.1, 0.8, 1.2, 0.75];
   const offsets = [0, -0.04, 0.04, -0.08, 0.08];
-  const luminances = new Float32Array(GRID_SIZE * GRID_SIZE);
-  const bits = new Uint8Array(luminances.length);
+  const luminances = new Float32Array(OPTICAL_GRID_SIZE * OPTICAL_GRID_SIZE);
+  const bits = new Uint8Array(GRID_SIZE * GRID_SIZE);
 
   for (const scale of scales) {
     const side = targetSide * scale * pixelScale;
-    const cellSide = side / GRID_SIZE;
+    const cellSide = side / OPTICAL_GRID_SIZE;
     const sampleWidth = cellSide >= 3 ? 2 : 1;
     for (const offsetY of offsets) {
       for (const offsetX of offsets) {
@@ -301,10 +320,8 @@ function decodeOpticalFrame() {
         const startY = (canvas.height - side) / 2 + offsetY * targetSide * pixelScale;
         if (startX < 0 || startY < 0 || startX + side > canvas.width || startY + side > canvas.height) continue;
 
-        let minimum = 255;
-        let maximum = 0;
-        for (let row = 0; row < GRID_SIZE; row += 1) {
-          for (let column = 0; column < GRID_SIZE; column += 1) {
+        for (let row = 0; row < OPTICAL_GRID_SIZE; row += 1) {
+          for (let column = 0; column < OPTICAL_GRID_SIZE; column += 1) {
             const centerX = startX + (column + 0.5) * cellSide;
             const centerY = startY + (row + 0.5) * cellSide;
             const sampleX = Math.floor(centerX - (sampleWidth - 1) / 2);
@@ -316,19 +333,33 @@ function decodeOpticalFrame() {
                 total += pixels[pixel] * 0.2126 + pixels[pixel + 1] * 0.7152 + pixels[pixel + 2] * 0.0722;
               }
             }
-            const index = row * GRID_SIZE + column;
+            const index = row * OPTICAL_GRID_SIZE + column;
             const luminance = total / (sampleWidth * sampleWidth);
             luminances[index] = luminance;
-            minimum = Math.min(minimum, luminance);
-            maximum = Math.max(maximum, luminance);
           }
         }
-        if (maximum - minimum < 35) continue;
 
-        const threshold = (minimum + maximum) / 2;
-        for (let index = 0; index < bits.length; index += 1) {
-          bits[index] = luminances[index] > threshold ? 1 : 0;
+        let validContrast = true;
+        for (let row = 0; row < GRID_SIZE && validContrast; row += 1) {
+          const opticalRow = row + DATA_ROW_OFFSET;
+          const rowOffset = opticalRow * OPTICAL_GRID_SIZE;
+          for (let group = 0; group < GRID_SIZE / PILOT_GROUP_SIZE; group += 1) {
+            const pilotOffset = rowOffset + group * PILOT_GROUP_WIDTH;
+            const black = luminances[pilotOffset];
+            const white = luminances[pilotOffset + 1];
+            if (white - black < 30) {
+              validContrast = false;
+              break;
+            }
+            const threshold = (black + white) / 2;
+            const dataStart = pilotOffset + PILOT_PAIR_SIZE;
+            const bitStart = row * GRID_SIZE + group * PILOT_GROUP_SIZE;
+            for (let column = 0; column < PILOT_GROUP_SIZE; column += 1) {
+              bits[bitStart + column] = luminances[dataStart + column] > threshold ? 1 : 0;
+            }
+          }
         }
+        if (!validContrast) continue;
         const packet = decodeFrame(bitsToBytes(bits));
         if (packet) return packet;
       }
@@ -505,7 +536,7 @@ function readCameraFrames() {
       if (packet) void handlePacket(packet);
       else if (!receiveSession && now - cameraStartedAt > 4000) {
         elements.receiveProgressText.textContent = "No packet decoded yet";
-        elements.receiveEta.textContent = "Adjust frame size to fit the sharp, glare-free grid";
+        elements.receiveEta.textContent = "Fit the grid in the frame; local calibration handles glare";
       }
     } catch (error) {
       showStatus(error instanceof Error ? error.message : "Could not read the camera frame.", true);

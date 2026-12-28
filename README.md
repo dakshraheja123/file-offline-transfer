@@ -16,9 +16,9 @@ Open [Lumen on GitHub Pages](https://dakshraheja123.github.io/file-offline-trans
 
 Lumen supports multiple files (up to 1 GB per transfer, subject to available browser memory), packet-level CRC-32 validation, duplicate packet suppression, progress/speed/ETA, restart-from-beginning retries, and final per-file SHA-256 verification. Corrupt or missed packets do not count toward completion; the receiver reports missing packets or failed checks rather than claiming success.
 
-The optical channel is intentionally low bandwidth. Both displays need to be bright and steady, the sender grid must fill the receiver's guide, and large transfers may take several minutes. Camera access depends on browser permissions and secure-context support.
+The optical channel is intentionally low bandwidth. Both displays should be bright and steady, the sender grid should fill the receiver's guide, and large transfers may take several minutes. The grid includes local black/white reference cells so the receiver can compensate for uneven brightness and glare; a fully glare-free image is not required. Camera access depends on browser permissions and secure-context support.
 
-If the receiver camera is live but remains at 0%, adjust **Frame size** until the guide closely fits the sender grid, point the camera straight at the screen, tap the grid to focus, and reduce reflections. The receiver searches a wider range of frame sizes and positions, but a blurry or strongly skewed image can still prevent packet decoding. On the sender, watch the packet count as well as the percentage; transfers under 1% now show `<1%` once packet transmission advances.
+If the receiver camera is live but remains at 0%, adjust **Frame size** until the guide closely fits the sender grid and point the camera roughly straight at the screen. The receiver searches a wider range of frame sizes and positions and calibrates brightness locally, but severe blur, glare that erases all contrast, or strong perspective distortion can still prevent packet decoding. On the sender, watch the packet count as well as the percentage; transfers under 1% show `<1%` once packet transmission advances.
 
 ## Tests
 
