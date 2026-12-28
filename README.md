@@ -2,6 +2,10 @@
 
 Lumen transfers files optically: the sender displays a high-contrast packet grid and the receiver reads it with a camera. File contents stay on the two devices; transfer data is never sent over a network.
 
+## Live app
+
+Open [Lumen on GitHub Pages](https://dakshraheja123.github.io/file-offline-transfer/) on both devices. The app is served over HTTPS; after it has loaded, the actual file transfer uses only the screen-to-camera optical link.
+
 ## Use
 
 1. Put this folder on both devices ahead of time. During a transfer, Wi-Fi, Bluetooth, mobile data, and cables are not used.
