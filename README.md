@@ -15,6 +15,16 @@ Open [Tone on GitHub Pages](https://dakshraheja123.github.io/file-offline-transf
 
 Tone supports multiple files, packet-level CRC-32 validation, duplicate suppression, transfer progress/speed/ETA, restart-from-beginning retries, and final per-file SHA-256 verification. Missed or corrupted packets do not count as complete. Audio transfers are intentionally slow; small files may take minutes and large files can take hours. The tones can be heard by people nearby.
 
+## Algorithm overview
+
+1. **Prepare the transfer:** The sender builds a JSON manifest with each file's name, size, type, and SHA-256 hash. A four-byte length prefix and the manifest are followed by the file contents.
+2. **Frame the data:** The byte stream is split into chunks of up to 480 bytes. Each chunk is placed in a 512-byte frame containing a magic value, protocol version, transfer ID, packet sequence and total, payload length, and CRC-32. Invalid frames are discarded.
+3. **Encode as sound:** Each frame is preceded by a 24-symbol alternating preamble and a 16-symbol synchronization pattern. Frame bits are grouped into three-bit symbols, Gray-coded, and sent as one of eight audio frequencies (1,200–6,800 Hz) for 2 ms per symbol. Each frame is played twice.
+4. **Decode at the receiver:** A microphone AudioWorklet forwards samples to a scanner. The scanner searches for the preamble and synchronization pattern, identifies symbols by measuring energy at the eight frequencies with the Goertzel algorithm, and decodes the frame. CRC validation rejects corrupted frames.
+5. **Reassemble and verify:** The receiver ignores duplicate packet sequences, orders the remaining packets, reconstructs the stream, and checks the manifest and each file's SHA-256 hash before offering downloads.
+
+There is no acknowledgement channel or automatic missing-packet repair. If packets are missing, restart the transfer from the sender; the receiver only reports success after every file passes verification.
+
 ## Tests
 
 Run `npm test` to check framing, checksums, audio modulation/demodulation, and progress formatting.
