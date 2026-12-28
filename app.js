@@ -63,6 +63,7 @@ let cameraStream = null;
 let receiveFrame = 0;
 let receiveSession = null;
 let lastFrameAt = 0;
+let cameraStartedAt = 0;
 let objectUrls = [];
 
 function showStatus(message, isError = false) {
@@ -271,36 +272,68 @@ async function transmit(startSequence) {
   }
 }
 
-function sampleOpticalFrame() {
+function decodeOpticalFrame() {
   const video = elements.camera;
   if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) return null;
   const canvas = elements.sampleCanvas;
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  const side = Math.min(video.videoWidth, video.videoHeight) * Number(elements.zoomRange.value) / 100;
-  const left = (video.videoWidth - side) / 2;
-  const top = (video.videoHeight - side) / 2;
-  context.drawImage(video, left, top, side, side, 0, 0, canvas.width, canvas.height);
+  const minimumSide = Math.min(video.videoWidth, video.videoHeight);
+  const targetSide = minimumSide * Number(elements.zoomRange.value) / 100;
+  const scanSide = Math.min(minimumSide, targetSide * 1.28);
+  const left = (video.videoWidth - scanSide) / 2;
+  const top = (video.videoHeight - scanSide) / 2;
+  context.drawImage(video, left, top, scanSide, scanSide, 0, 0, canvas.width, canvas.height);
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  const bits = new Uint8Array(GRID_SIZE * GRID_SIZE);
-  const luminances = new Float32Array(bits.length);
-  let minimum = 255;
-  let maximum = 0;
-  for (let row = 0; row < GRID_SIZE; row += 1) {
-    for (let column = 0; column < GRID_SIZE; column += 1) {
-      const x = column * 2 + 1;
-      const y = row * 2 + 1;
-      const offset = (y * canvas.width + x) * 4;
-      const luminance = pixels[offset] * 0.2126 + pixels[offset + 1] * 0.7152 + pixels[offset + 2] * 0.0722;
-      const index = row * GRID_SIZE + column;
-      luminances[index] = luminance;
-      minimum = Math.min(minimum, luminance);
-      maximum = Math.max(maximum, luminance);
+  const pixelScale = canvas.width / scanSide;
+  const scales = [1, 0.99, 1.01, 0.98, 1.02];
+  const offsets = [0, -0.01, 0.01, -0.02, 0.02];
+  const luminances = new Float32Array(GRID_SIZE * GRID_SIZE);
+  const bits = new Uint8Array(luminances.length);
+
+  for (const scale of scales) {
+    const side = targetSide * scale * pixelScale;
+    const cellSide = side / GRID_SIZE;
+    const sampleWidth = cellSide >= 3 ? 2 : 1;
+    for (const offsetY of offsets) {
+      for (const offsetX of offsets) {
+        const startX = (canvas.width - side) / 2 + offsetX * targetSide * pixelScale;
+        const startY = (canvas.height - side) / 2 + offsetY * targetSide * pixelScale;
+        if (startX < 0 || startY < 0 || startX + side > canvas.width || startY + side > canvas.height) continue;
+
+        let minimum = 255;
+        let maximum = 0;
+        for (let row = 0; row < GRID_SIZE; row += 1) {
+          for (let column = 0; column < GRID_SIZE; column += 1) {
+            const centerX = startX + (column + 0.5) * cellSide;
+            const centerY = startY + (row + 0.5) * cellSide;
+            const sampleX = Math.floor(centerX - (sampleWidth - 1) / 2);
+            const sampleY = Math.floor(centerY - (sampleWidth - 1) / 2);
+            let total = 0;
+            for (let dy = 0; dy < sampleWidth; dy += 1) {
+              for (let dx = 0; dx < sampleWidth; dx += 1) {
+                const pixel = ((sampleY + dy) * canvas.width + sampleX + dx) * 4;
+                total += pixels[pixel] * 0.2126 + pixels[pixel + 1] * 0.7152 + pixels[pixel + 2] * 0.0722;
+              }
+            }
+            const index = row * GRID_SIZE + column;
+            const luminance = total / (sampleWidth * sampleWidth);
+            luminances[index] = luminance;
+            minimum = Math.min(minimum, luminance);
+            maximum = Math.max(maximum, luminance);
+          }
+        }
+        if (maximum - minimum < 35) continue;
+
+        const threshold = (minimum + maximum) / 2;
+        for (let index = 0; index < bits.length; index += 1) {
+          bits[index] = luminances[index] > threshold ? 1 : 0;
+        }
+        const packet = decodeFrame(bitsToBytes(bits));
+        if (packet) return packet;
+      }
     }
   }
-  if (maximum - minimum < 35) return null;
-  const threshold = (minimum + maximum) / 2;
-  for (let index = 0; index < bits.length; index += 1) bits[index] = luminances[index] > threshold ? 1 : 0;
-  return bitsToBytes(bits);
+  return null;
 }
 
 function updateReceiveStats() {
@@ -464,12 +497,15 @@ function readCameraFrames() {
     receiveSession.incompleteNotice = true;
     showReceiveError(`${receiveSession.total - receiveSession.received} packets are missing. Keep this camera open and retry the sender.`);
   }
-  if (now - lastFrameAt >= 45) {
+  if (now - lastFrameAt >= 80) {
     lastFrameAt = now;
     try {
-      const bytes = sampleOpticalFrame();
-      const packet = bytes && decodeFrame(bytes);
+      const packet = decodeOpticalFrame();
       if (packet) void handlePacket(packet);
+      else if (!receiveSession && now - cameraStartedAt > 4000) {
+        elements.receiveProgressText.textContent = "No packet decoded yet";
+        elements.receiveEta.textContent = "Fill the guide with the sharp, glare-free grid";
+      }
     } catch (error) {
       showStatus(error instanceof Error ? error.message : "Could not read the camera frame.", true);
     }
@@ -491,6 +527,7 @@ async function toggleCamera() {
     elements.camera.srcObject = cameraStream;
     await elements.camera.play();
     updateAimFrame();
+    cameraStartedAt = performance.now();
     elements.cameraPlaceholder.classList.add("hidden");
     elements.cameraTag.textContent = "CAMERA LIVE";
     elements.cameraButton.innerHTML = "<span>Close camera</span><span class=\"button-arrow\" aria-hidden=\"true\">×</span>";
