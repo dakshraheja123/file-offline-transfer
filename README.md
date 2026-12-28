@@ -1,0 +1,19 @@
+# Lumen
+
+Lumen transfers files optically: the sender displays a high-contrast packet grid and the receiver reads it with a camera. File contents stay on the two devices; transfer data is never sent over a network.
+
+## Use
+
+1. Put this folder on both devices ahead of time. During a transfer, Wi-Fi, Bluetooth, mobile data, and cables are not used.
+2. Open the app in a modern browser. Camera access requires a secure context; run `python -m http.server 8000` in this folder and open `http://localhost:8000` on the receiving device, or install/serve the static app locally.
+3. On the receiving device, choose **Receive** and open the camera.
+4. On the sending device, choose files and start the signal. Point the receiver camera at the sender's square, keep it in focus, and adjust **Frame size** until the square sits within the corner guides.
+5. Wait for all packets and SHA-256 checks to finish. Use the per-file links to save the received files.
+
+Lumen supports multiple files (up to 1 GB per transfer, subject to available browser memory), packet-level CRC-32 validation, duplicate packet suppression, progress/speed/ETA, restart-from-beginning retries, and final per-file SHA-256 verification. Corrupt or missed packets do not count toward completion; the receiver reports missing packets or failed checks rather than claiming success.
+
+The optical channel is intentionally low bandwidth. Both displays need to be bright and steady, the sender grid must fill the receiver's guide, and large transfers may take several minutes. Camera access depends on browser permissions and secure-context support.
+
+## Tests
+
+Run `npm test` to check packet framing, checksums, bit order, and progress formatters.
