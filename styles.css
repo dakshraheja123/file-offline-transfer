@@ -6,13 +6,13 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; background: var(--white); color: var(--blue); }
+body { margin: 0; min-width: 320px; background: var(--white); color: #000; }
 button, input { font: inherit; }
 button { cursor: pointer; }
-a { color: var(--blue); }
+a { color: #000; }
 .app-shell { max-width: 920px; margin: 0 auto; padding: 0 28px; }
 .topbar { height: 68px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--blue); }
-.brand { color: var(--blue); font-size: 19px; font-weight: 700; letter-spacing: 1px; text-decoration: none; }
+.brand { color: #000; font-size: 19px; font-weight: 700; letter-spacing: 1px; text-decoration: none; }
 .topbar-note, .eyebrow, .footer { font-size: 11px; letter-spacing: .8px; }
 main { max-width: 660px; margin: 0 auto; }
 .intro { padding: 42px 0 24px; }
@@ -26,12 +26,13 @@ h1 { font-size: clamp(32px, 6vw, 46px); line-height: 1.1; }
   border: 1px solid var(--blue);
   border-radius: 0;
   background: var(--white);
-  color: var(--blue);
+  color: #000;
 }
 .mode-button { min-height: 42px; }
 .mode-button + .mode-button { border-left: 0; }
-.mode-button.active, .primary-button { background: var(--blue); color: var(--white); }
-.primary-button:disabled { background: var(--white); color: var(--blue); }
+.mode-button.active, .primary-button { background: var(--white); color: #000; }
+.mode-button.active { border-bottom-width: 3px; font-weight: 700; }
+.primary-button:disabled { background: var(--white); color: #000; }
 .panel { padding: 22px; border: 1px solid var(--blue); }
 .panel-heading { margin-bottom: 18px; }
 .panel-heading h2 { font-size: 19px; }
@@ -48,7 +49,7 @@ h1 { font-size: clamp(32px, 6vw, 46px); line-height: 1.1; }
 .file-meta { min-width: 0; }
 .file-meta strong, .file-meta small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-meta small { margin-top: 3px; }
-.remove-file { min-width: 32px; border: 1px solid var(--blue); background: var(--white); color: var(--blue); }
+.remove-file { min-width: 32px; border: 1px solid var(--blue); background: var(--white); color: #000; }
 .file-total { justify-content: flex-end; }
 .volume-control { margin-top: 18px; display: flex; align-items: center; gap: 12px; }
 .volume-control input { flex: 1; height: 2px; appearance: none; background: var(--blue); }
