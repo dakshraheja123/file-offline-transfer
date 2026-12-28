@@ -3,140 +3,119 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f5f4f0">
-    <title>Lumen — offline file transfer</title>
+    <meta name="theme-color" content="#0057b8">
+    <title>Tone — offline audio file transfer</title>
     <link rel="stylesheet" href="styles.css">
   </head>
   <body>
     <div class="app-shell">
       <header class="topbar">
-        <a class="brand" href="#" aria-label="Lumen home">
-          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-          <span>lumen<span class="brand-period">.</span></span>
-        </a>
-        <div class="topbar-note"><span class="live-dot"></span> OFFLINE BY DESIGN</div>
+        <a class="brand" href="#" aria-label="Tone home">TONE</a>
+        <span class="topbar-note">OFFLINE FILE TRANSFER</span>
       </header>
 
       <main>
         <section class="intro">
-          <div class="eyebrow"><span class="eyebrow-line"></span> THE AIR-GAP FILE TRANSFER</div>
-          <h1>Files, passed<br>in <span>plain sight.</span></h1>
-          <p class="intro-copy">A private little beam of data. One screen flashes, another camera reads. No network, no pairing, no trace.</p>
+          <p class="eyebrow">DEVICE-TO-DEVICE / SOUND</p>
+          <h1>Transfer by sound.</h1>
+          <p class="intro-copy">One device plays audio tones. The other listens and rebuilds the files. No network, pairing, or cable.</p>
         </section>
 
         <section class="workspace" aria-label="File transfer">
           <nav class="mode-switch" aria-label="Transfer mode">
-            <button class="mode-button active" id="sendMode" type="button" aria-pressed="true">
-              <span class="mode-icon send-icon" aria-hidden="true">↗</span>
-              <span><strong>Send</strong><small>Show a signal</small></span>
-              <span class="mode-arrow" aria-hidden="true">↗</span>
-            </button>
-            <button class="mode-button" id="receiveMode" type="button" aria-pressed="false">
-              <span class="mode-icon receive-icon" aria-hidden="true">⌁</span>
-              <span><strong>Receive</strong><small>Read a signal</small></span>
-              <span class="mode-arrow" aria-hidden="true">↗</span>
-            </button>
+            <button class="mode-button active" id="sendMode" type="button" aria-pressed="true">Send</button>
+            <button class="mode-button" id="receiveMode" type="button" aria-pressed="false">Receive</button>
           </nav>
 
           <section class="panel" id="sendPanel" aria-labelledby="sendHeading">
             <div class="panel-heading">
-              <div>
-                <div class="step-label">01 / PREPARE</div>
-                <h2 id="sendHeading">Choose what to send</h2>
-              </div>
-              <span class="panel-index">SENDER</span>
+              <h2 id="sendHeading">Send files</h2>
+              <p>Audio plays through this device's speaker.</p>
             </div>
 
             <label class="dropzone" id="dropzone" for="fileInput">
               <input id="fileInput" type="file" multiple>
-              <span class="drop-icon" aria-hidden="true">
-                <svg viewBox="0 0 32 32" fill="none"><path d="M16 21V5m0 0-6 6m6-6 6 6M6 20v6h20v-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </span>
-              <strong>Drop files here</strong>
-              <span>or <span class="browse-link">browse your device</span></span>
-              <small>Any file type · multiple files welcome</small>
+              <strong>Select or drop files</strong>
+              <span>Any file type · multiple files</span>
             </label>
 
             <div class="file-list-wrap hidden" id="fileListWrap">
-              <div class="list-caption"><span>READY TO BEAM</span><button class="text-button" id="clearFiles" type="button">Clear all</button></div>
+              <div class="list-caption">
+                <span id="fileCount">0 files</span>
+                <button class="text-button" id="clearFiles" type="button">Clear all</button>
+              </div>
               <ul class="file-list" id="fileList"></ul>
-              <div class="file-total"><span id="fileCount">0 files</span><strong id="totalSize">0 B</strong></div>
+              <p class="file-total">Total: <strong id="totalSize">0 B</strong></p>
             </div>
 
+            <label class="volume-control" for="volumeRange">
+              <span>Speaker level</span>
+              <input id="volumeRange" type="range" min="30" max="100" value="80">
+              <output id="volumeValue">80%</output>
+            </label>
+
             <div class="send-actions">
-              <p class="inline-status" id="sendStatus" aria-live="polite">Pick a file to begin.</p>
-              <button class="primary-button" id="startSend" type="button" disabled>
-                <span>Prepare signal</span><span class="button-arrow" aria-hidden="true">↗</span>
-              </button>
+              <p class="inline-status" id="sendStatus" aria-live="polite">Choose a file to begin.</p>
+              <button class="primary-button" id="startSend" type="button" disabled>Start sending</button>
+            </div>
+
+            <div class="progress-panel hidden" id="sendProgress">
+              <p class="packet-detail" id="transmitName"></p>
+              <div class="progress-labels">
+                <span id="sendProgressText">Preparing audio</span>
+                <span id="sendPercent">0%</span>
+              </div>
+              <div class="progress-track"><span id="sendProgressBar"></span></div>
+              <div class="transfer-stats">
+                <span id="sendStats">0 B / 0 B</span>
+                <span id="sendEta">Waiting</span>
+              </div>
+              <p class="packet-detail" id="transmitDetail"></p>
+              <div class="button-row">
+                <button class="secondary-button" id="pauseSend" type="button">Pause</button>
+                <button class="secondary-button" id="retrySend" type="button">Restart</button>
+                <button class="secondary-button" id="cancelSend" type="button">Cancel</button>
+              </div>
             </div>
           </section>
 
           <section class="panel hidden" id="receivePanel" aria-labelledby="receiveHeading">
             <div class="panel-heading">
-              <div>
-                <div class="step-label">01 / CONNECT</div>
-                <h2 id="receiveHeading">Point at the signal</h2>
+              <h2 id="receiveHeading">Receive files</h2>
+              <p>This device listens through its microphone.</p>
+            </div>
+
+            <div class="receive-controls">
+              <button class="primary-button" id="micButton" type="button">Start listening</button>
+              <p class="inline-status" id="micStatus" aria-live="polite">Microphone is off.</p>
+            </div>
+
+            <div class="progress-panel hidden" id="receiveProgress">
+              <div class="progress-labels">
+                <span id="receiveProgressText">Listening for packets</span>
+                <span id="receivePercent">0%</span>
               </div>
-              <span class="panel-index">RECEIVER</span>
-            </div>
-
-            <div class="camera-stage" id="cameraStage">
-              <video id="camera" autoplay muted playsinline></video>
-              <canvas id="sampleCanvas" width="320" height="320" hidden></canvas>
-              <div class="camera-placeholder" id="cameraPlaceholder">
-                <span class="camera-glyph" aria-hidden="true">◎</span>
-                <strong>Your camera, just for this transfer.</strong>
-                <span>Nothing is recorded or sent anywhere.</span>
-              </div>
-              <div class="aim-frame" id="aimFrame" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-              <div class="camera-tag"><span class="live-dot"></span><span id="cameraTag">CAMERA OFF</span></div>
-            </div>
-
-            <div class="camera-controls">
-              <label class="zoom-control" for="zoomRange"><span>FRAME SIZE</span><input id="zoomRange" type="range" min="40" max="100" value="78"><output id="zoomValue">78%</output></label>
-              <button class="primary-button" id="cameraButton" type="button"><span>Open camera</span><span class="button-arrow" aria-hidden="true">↗</span></button>
-            </div>
-
-            <div class="receive-progress hidden" id="receiveProgress">
-              <div class="progress-labels"><span id="receiveProgressText">Listening for signal</span><span id="receivePercent">0%</span></div>
               <div class="progress-track"><span id="receiveProgressBar"></span></div>
-              <div class="transfer-stats"><span id="receiveStats">0 B received</span><span id="receiveEta">Waiting for first packet</span></div>
+              <div class="transfer-stats">
+                <span id="receiveStats">0 B received</span>
+                <span id="receiveEta">Waiting for first packet</span>
+              </div>
             </div>
 
             <div class="receive-result hidden" id="receiveResult" aria-live="polite"></div>
           </section>
 
-          <section class="transmit-screen hidden" id="transmitScreen" aria-label="Optical transmission">
-            <div class="transmit-topline"><span><span class="live-dot"></span> LUMEN LINK ACTIVE</span><button class="icon-button" id="closeTransmit" type="button" aria-label="Return to files">×</button></div>
-            <div class="transmit-copy">
-              <div class="step-label">HOLD THIS SCREEN STEADY</div>
-              <h2>Let the light<br>do the talking.</h2>
-              <p>Keep this grid visible. On the other device, open Receive and align its camera frame with this square.</p>
-            </div>
-            <div class="signal-wrap"><canvas id="signalCanvas" width="720" height="720" aria-label="Encoded optical signal"></canvas></div>
-            <div class="transmit-bottom">
-              <div class="transmit-file"><span class="file-glyph">▤</span><span><strong id="transmitName">Preparing files</strong><small id="transmitDetail">Packing the first frames</small></span></div>
-              <div class="transmit-progress">
-                <div class="progress-labels"><span id="sendProgressText">Preparing transfer</span><span id="sendPercent">0%</span></div>
-                <div class="progress-track"><span id="sendProgressBar"></span></div>
-                <div class="transfer-stats"><span id="sendStats">0 B / 0 B</span><span id="sendEta">Calculating time</span></div>
-              </div>
-              <div class="transmit-controls"><button class="secondary-button" id="pauseSend" type="button">Pause</button><button class="secondary-button retry-button" id="retrySend" type="button">↻ Retry from start</button></div>
-            </div>
-          </section>
-
           <div class="status-banner hidden" id="globalStatus" role="status" aria-live="polite"></div>
 
-          <aside class="how-card">
-            <div class="how-icon" aria-hidden="true">✳</div>
-            <div><strong>Light travels. Data stays yours.</strong><p>Keep both devices nearby and their screens facing each other. Larger files take longer; this is a private, low-bandwidth link.</p></div>
-            <span class="how-detail">NO INTERNET<br>REQUIRED</span>
+          <aside class="notice">
+            <strong>Sound link</strong>
+            <p>Keep the speaker and microphone about 10–30 cm apart in a quiet room. Tones are audible nearby. Keep both tabs open; large files can take hours.</p>
           </aside>
         </section>
 
-        <footer class="footer"><span>MADE FOR THE MOMENTS YOU WANT TO KEEP OFFLINE</span><span>SCREEN → CAMERA → DONE</span></footer>
+        <footer class="footer">NO WI-FI · NO BLUETOOTH · NO MOBILE DATA · NO CABLE</footer>
       </main>
     </div>
-    <script type="module" src="app.js?v=local-calibration-1"></script>
+    <script type="module" src="app.js?v=acoustic-1"></script>
   </body>
 </html>
